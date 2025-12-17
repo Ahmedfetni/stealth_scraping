@@ -3,12 +3,15 @@ import os
 from pathlib import Path
 from camoufox.async_api import AsyncCamoufox
 import pandas as pd
+import datetime
 
 class CamoufoxTester:
     """Test Camoufox against detection sites"""
     
     def __init__(self):
-        os.environ["MOZ_DISABLE_IPV6"] = "1"
+        os.environ["MOZ_DISABLE_IPV6"] = "1" # so websites work in firefox DNS
+        os.environ["MOZ_DNS_OVER_HTTPS"] = "0"
+        os.environ["MOZ_DISABLE_TRR"] = "1"
         self.results_dir = Path("results/camoufox")
         self.results_dir.mkdir(parents=True, exist_ok=True)
         
@@ -24,6 +27,7 @@ class CamoufoxTester:
         print(f"\n Testing Camoufox on {name}...")
         
         async with AsyncCamoufox(
+            os="windows",
             config={
                 # removed because it produced broken fingerptints
                 # "os": "Windows",  # Options: Windows, macOS, Linux, Android
@@ -44,7 +48,7 @@ class CamoufoxTester:
             await page.set_viewport_size({"width": 1920, "height": 1080})
             
             # Navigate to test site
-            await page.goto(url, wait_until="networkidle")
+            await page.goto(url, wait_until="networkidle",   timeout=60000)
             
             # Wait for page to load
             await asyncio.sleep(5)
@@ -56,29 +60,47 @@ class CamoufoxTester:
             
             results = {}
             # Extract detection results (if available)
+            results = None
             if name == "sannysoft":
                 results = await self.analyze_sannysoft(page)
             elif name == "creepjs":
                 results = await self.analyze_creepjs(page)
+
+            if results:
+                # saving the version of the results 
+                timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                results_path = self.results_dir / f"{name}_results_{timestamp}.csv"
+                columns = results.keys()
+                df = pd.DataFrame.from_dict(results, columns=columns, orient="index")
+                df.to_csv(results_path)
+                print(f"✅ Results saved: {results_path}")
             
             await page.close()
     
     async def analyze_sannysoft(self, page):
         results = {}
-        results["user_agent"] = page.locator("td#user_agent_result")
-        results["webdrive"] = page.locator("td#webdriver-result")
-        results["webdrive_advenced"] = page.locator("td#advanced-webdriver-result")
-        results["chrome"] = page.locator("td#chrome-result")
-        results["permission"] = page.locator("td#permissions-result")        
-        results["plugins"] = page.locator("td#plugins-length-result")
-        results["plugins_type"] = page.locator("td#plugins-type-result")
-        results["laguages"] = page.locator("td#languages-result")
-        results["wbgl_vendor"] = page.locator("td#webgl-vendor")
-        results["wbgl_renderer"] = page.locator("td#webgl-renderer")
-        results["broken_image_dimentions"] = page.locator("td#broken-dimensions-result")
+        try:
+            results["user_agent"] = page.locator("td#user_agent_result")
+            results["webdrive"] = page.locator("td#webdriver-result")
+            results["webdrive_advenced"] = page.locator("td#advanced-webdriver-result")
+            results["chrome"] = page.locator("td#chrome-result")
+            results["permission"] = page.locator("td#permissions-result")        
+            results["plugins"] = page.locator("td#plugins-length-result")
+            results["plugins_type"] = page.locator("td#plugins-type-result")
+            results["laguages"] = page.locator("td#languages-result")
+            results["wbgl_vendor"] = page.locator("td#webgl-vendor")
+            results["wbgl_renderer"] = page.locator("td#webgl-renderer")
+            results["broken_image_dimentions"] = page.locator("td#broken-dimensions-result")
+        except Exception as e:
+            print(f"❌ Error locating Sannysoft results: {e}")
+            return None
         for key, locator in results.items():
-            text = await locator.text_content() or ""
-            classes = await locator.get_attribute("class") or ""
+            try: 
+                text = await locator.text_content() or ""
+                classes = await locator.get_attribute("class") or ""
+            except Exception:
+                text = "Empty"
+                classes = ""
             results[key] = {
                 "text": text.strip(),
                 "passed": "passed" if "passed" in  classes else "failled",}
